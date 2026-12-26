@@ -155,6 +155,11 @@ void Scoring::Reset(const MapTimeRange& range)
 	// Get input offset
 	m_inputOffset = g_gameConfig.GetInt(GameConfigKeys::InputOffset);
 	m_laserOffset = g_gameConfig.GetInt(GameConfigKeys::LaserOffset);
+	m_arcadeLasers = g_gameConfig.GetBool(GameConfigKeys::ArcadeLasers) && (m_replay == nullptr);
+	m_arcadeLaserCursors[0].Reset();
+	m_arcadeLaserCursors[1].Reset();
+	m_pendingSlamDir[0] = 0;
+	m_pendingSlamDir[1] = 0;
 
 	if (m_replay)
 		SetReplayForPlayback(m_replay);
@@ -658,6 +663,83 @@ void Scoring::m_CalculateHoldTicks(HoldObjectState* hold, Vector<MapTime>& ticks
 void Scoring::m_CalculateLaserTicks(LaserObjectState* laserRoot, Vector<ScoreTick>& ticks) const
 {
 	assert(m_IsRoot(laserRoot));
+	if (m_arcadeLasers)
+	{
+		const auto& mapTimingPoints = m_playback->GetBeatmap().GetTimingPoints();
+		std::vector<ArcadeLaserCursor::TimingPointInfo> tpInfos;
+		tpInfos.reserve(mapTimingPoints.size());
+		for (const auto& mtp : mapTimingPoints)
+		{
+			tpInfos.push_back({ (double)mtp.time, mtp.beatDuration, (int)mtp.tickrateOffset });
+		}
+
+		LaserObjectState* sectionStart = laserRoot;
+		MapTime sectionStartTime = laserRoot->time;
+		MapTime combinedDuration = 0;
+		LaserObjectState* lastSlam = nullptr;
+		auto AddArcadeTicks = [&]()
+		{
+			if (!sectionStart || combinedDuration <= 0)
+			{
+				combinedDuration = 0;
+				return;
+			}
+			const auto tickTimes = ArcadeLaserCursor::GenerateSectionTicks(
+				(double)sectionStartTime,
+				(double)(sectionStartTime + combinedDuration),
+				lastSlam != nullptr,
+				tpInfos);
+			for (std::size_t idx = 0; idx < tickTimes.size(); ++idx)
+			{
+				const MapTime tickTime = (MapTime)tickTimes[idx];
+				while (sectionStart->next &&
+					(sectionStart->next->flags & LaserObjectState::flag_Instant) == 0 &&
+					(sectionStart->time + sectionStart->duration) <= tickTime)
+				{
+					sectionStart = sectionStart->next;
+				}
+				ScoreTick& t = ticks.Add(ScoreTick(*sectionStart));
+				t.time = tickTime;
+				t.flags = TickFlags::Laser;
+				if (!lastSlam && idx == 0)
+					t.SetFlag(TickFlags::Start);
+			}
+			combinedDuration = 0;
+		};
+
+		for (auto it = laserRoot; it; it = it->next)
+		{
+			if ((it->flags & LaserObjectState::flag_Instant) != 0)
+			{
+				AddArcadeTicks();
+				ScoreTick& t = ticks.Add(ScoreTick(*it));
+				t.time = it->time;
+				t.flags = TickFlags::Laser | TickFlags::Slam;
+				if (m_IsRoot(it))
+					t.SetFlag(TickFlags::Start);
+				lastSlam = it;
+				if (it->next)
+				{
+					sectionStart = it->next;
+					sectionStartTime = it->next->time;
+				}
+				else
+				{
+					sectionStart = nullptr;
+					sectionStartTime = it->time;
+				}
+			}
+			else
+			{
+				combinedDuration += it->duration;
+			}
+		}
+		AddArcadeTicks();
+		if (ticks.size() > 0)
+			ticks.back().SetFlag(TickFlags::End);
+		return;
+	}
+
 	const TimingPoint* tp = m_playback->GetTimingPointAt(laserRoot->time);
 
 	// Tick rate based on BPM
@@ -796,6 +878,35 @@ void Scoring::m_OnObjectEntered(ObjectState* obj)
 				// Add copy
 				m_ticks[laser->index + 6].Add(new ScoreTick(laserTicks[i]));
 			}
+
+			if (m_arcadeLasers)
+			{
+				std::vector<ArcadeLaserCursor::ControlPoint> pts;
+				std::vector<float> slams;
+				for (auto* it = laser; it; it = it->next)
+				{
+					const float t0 = (float)it->time * 0.001f;
+					if ((it->flags & LaserObjectState::flag_Instant) != 0)
+					{
+						pts.push_back({ t0, it->points[0] });
+						pts.push_back({ t0, it->points[1] });
+						slams.push_back(t0);
+					}
+					else
+					{
+						const float t1 = (float)(it->time + it->duration) * 0.001f;
+						if (pts.empty() ||
+							std::fabs(pts.back().timeSec - t0) > 1e-6f ||
+							std::fabs(pts.back().pos - it->points[0]) > 1e-6f)
+						{
+							pts.push_back({ t0, it->points[0] });
+						}
+						pts.push_back({ t1, it->points[1] });
+					}
+				}
+				const float wideScale = ((laser->flags & LaserObjectState::flag_Extended) != 0) ? 2.0f : 1.0f;
+				m_arcadeLaserCursors[laser->index].EnqueueChain(pts, slams, wideScale);
+			}
 		}
 
 		// Add to laser segment queue
@@ -851,6 +962,8 @@ void Scoring::m_UpdateTicks()
 
 		// List of ticks for the current button code
 		auto& ticks = m_ticks[buttonCode];
+		if (buttonCode >= 6)
+			m_pendingSlamDir[buttonCode - 6] = 0;
 
 		while (m_replay && ticks.size() == 0 && m_replay->HasJudgement(buttonCode))
 		{
@@ -997,6 +1110,66 @@ void Scoring::m_UpdateTicks()
 				// XXX This is an issue if we are missing hitstats on older replays
 				//     We should judge as a miss if enough time has passed
 			}
+			else if (m_arcadeLasers && tick->HasFlag(TickFlags::Laser))
+			{
+				auto* laserObject = (LaserObjectState*)tick->object;
+				const uint8 idx = laserObject->index;
+				if (tick->HasFlag(TickFlags::Slam))
+				{
+					const int expectedDir = (laserObject->GetDirection() > 0.0f) ? 2 : 1;
+					if (m_pendingSlamDir[idx] == 0)
+						m_pendingSlamDir[idx] = expectedDir;
+					const MapTime slamWin = hitWindow.slam;
+					const bool dirMatched = (expectedDir == m_pendingSlamDir[idx]) &&
+						(m_arcadeLaserCursors[idx].GetInstantInputDir(m_laserInput[idx]) == expectedDir ||
+							m_arcadeLaserCursors[idx].GetFilteredInputDir() == expectedDir);
+					if (std::abs(delta) <= slamWin &&
+						(autoplayInfo.autoplay || dirMatched || tick->HasFlag(TickFlags::Processed)))
+					{
+						if (delta >= 0)
+						{
+							m_TickHit(tick, buttonCode);
+							HitStat* stat = new HitStat(tick->object);
+							stat->time = tick->time;
+							stat->rating = ScoreHitRating::Perfect;
+							hitStats.Add(stat);
+							m_arcadeLaserCursors[idx].NotifySlamHit(laserObject->points[1], (float)tick->time * 0.001f);
+							m_pendingSlamDir[idx] = 0;
+							processed = true;
+						}
+						else
+						{
+							tick->SetFlag(TickFlags::Processed);
+						}
+					}
+				}
+				else
+				{
+					constexpr float TICK_WIN_SEC = 0.042f;
+					if (delta >= -42)
+					{
+						const bool hit = autoplayInfo.autoplay ||
+							tick->HasFlag(TickFlags::Processed) ||
+							m_arcadeLaserCursors[idx].ConsumeOnLaserInWindow((float)tick->time * 0.001f, TICK_WIN_SEC, TICK_WIN_SEC);
+						if (hit)
+						{
+							if (delta >= 0)
+							{
+								m_TickHit(tick, buttonCode);
+								HitStat* stat = new HitStat(tick->object);
+								stat->time = tick->time;
+								stat->rating = ScoreHitRating::Perfect;
+								hitStats.Add(stat);
+								processed = true;
+							}
+							else
+							{
+								tick->SetFlag(TickFlags::Processed);
+							}
+						}
+					}
+				}
+			}
 			else if (delta >= 0)
 			{
 				// Buttons are handled entirely by m_ConsumeTick, this is here to make sure auto doesn't get misses
@@ -1114,10 +1287,12 @@ void Scoring::m_UpdateTicks()
 			else
 			{
 				bool miss = (tick->HasFlag(TickFlags::Slam) && delta > hitWindow.slam)
-					|| (!tick->HasFlag(TickFlags::Slam) && delta > hitWindow.good);
+					|| (!tick->HasFlag(TickFlags::Slam) && delta > ((m_arcadeLasers && tick->HasFlag(TickFlags::Laser)) ? 42 : hitWindow.good));
 				if (miss && !processed)
 				{
 					m_TickMiss(tick, buttonCode, delta);
+					if (tick->HasFlag(TickFlags::Slam) && m_arcadeLasers)
+						m_pendingSlamDir[buttonCode - 6] = 0;
 					if (tick->HasFlag(TickFlags::Hold) || tick->HasFlag(TickFlags::Laser))
 					{
 						// Add miss replay hitstat
@@ -1599,6 +1774,45 @@ void Scoring::m_UpdateLasers(float deltaTime)
 		}
 
 		m_laserInput[i] = (autoplayInfo.autoplay || m_replay != nullptr) ? 0.0f : m_input->GetInputLaserDir(i);
+
+		if (m_arcadeLasers)
+		{
+			const float mapTimeSec = (float)mapTime * 0.001f;
+			ArcadeLaserCursor& cursor = m_arcadeLaserCursors[i];
+			cursor.PushInput(mapTimeSec, m_laserInput[i]);
+			cursor.StepTo(mapTimeSec, m_laserInput[i], autoplayInfo.autoplay);
+			laserPositions[i] = cursor.GetCursorPos();
+
+			if (cursor.HasActiveChain())
+			{
+				laserTargetPositions[i] = cursor.GetTargetPos();
+				timeSinceLaserUsed[i] = 0.0f;
+			}
+			else
+			{
+				bool hasQueued = false;
+				for (auto* o : m_laserSegmentQueue)
+				{
+					if (o->index == i)
+					{
+						laserPositions[i] = o->points[0];
+						laserTargetPositions[i] = o->points[0];
+						timeSinceLaserUsed[i] = 0.0f;
+						hasQueued = true;
+						break;
+					}
+				}
+				if (!hasQueued)
+					timeSinceLaserUsed[i] += deltaTime;
+			}
+
+			if (cursor.IsOnLaser() && currentSegment)
+				m_SetHoldObject(*currentSegment->GetRoot(), 6 + i);
+			else
+				m_ReleaseHoldObject(6 + i);
+			continue;
+		}
+
 		float inputDir = Math::Sign(m_laserInput[i]);
 
 		if (currentSegment)

@@ -45,6 +45,7 @@ bool Track::AsyncLoad()
 	laserHues[0] = g_gameConfig.GetFloat(GameConfigKeys::Laser0Color);
 	laserHues[1] = g_gameConfig.GetFloat(GameConfigKeys::Laser1Color);
 	m_btOverFxScale = Math::Clamp(g_gameConfig.GetFloat(GameConfigKeys::BTOverFXScale), 0.01f, 1.0f);
+	m_arcadeLasers = g_gameConfig.GetBool(GameConfigKeys::ArcadeLasers);
 
 	for (uint32 i = 0; i < 2; i++)
 		laserColors[i] = Color::FromHSV(laserHues[i],1.0,1.0);
@@ -549,7 +550,20 @@ void Track::DrawObjectState(RenderQueue& rq, class BeatmapPlayback& playback, Ob
 			laserParams.SetParameter("suddenFadeWindow", suddenFadewindow); // Hidden cutoff (% of track)
 
 			// Make not yet hittable lasers slightly glowing
-			if (laser->GetRoot()->time > playback.GetLastTime())
+			if (m_arcadeLasers)
+			{
+				if (laser->GetRoot()->time > playback.GetLastTime())
+				{
+					laserParams.SetParameter("objectGlow", 0.75f);
+					laserParams.SetParameter("hitState", 1);
+				}
+				else
+				{
+					laserParams.SetParameter("objectGlow", active ? (objectGlowState ? 1.35f : 1.0f) : 0.30f);
+					laserParams.SetParameter("hitState", active ? 2 + objectGlowState : 0);
+				}
+			}
+			else if (laser->GetRoot()->time > playback.GetLastTime())
 			{
 				laserParams.SetParameter("objectGlow", 0.6f);
 				laserParams.SetParameter("hitState", 1);

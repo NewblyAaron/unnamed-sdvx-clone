@@ -976,6 +976,7 @@ public:
 		RenderQueue scoringRq(g_gl, rs);
 
 		// Copy over laser position and extend info
+		const bool arcadeLasers = g_gameConfig.GetBool(GameConfigKeys::ArcadeLasers);
 		for(uint32 i = 0; i < 2; i++)
 		{
 			if(m_scoring.IsLaserHeld(i))
@@ -988,7 +989,8 @@ public:
 				m_track->laserPositions[i] = m_scoring.laserPositions[i];
 				m_track->lasersAreExtend[i] = m_scoring.lasersAreExtend[i];
 			}
-			m_track->laserPositions[i] = m_scoring.laserPositions[i];
+			if (!arcadeLasers)
+				m_track->laserPositions[i] = m_scoring.laserPositions[i];
 			m_track->laserPointerOpacity[i] = (1.0f - Math::Clamp<float>(m_scoring.timeSinceLaserUsed[i] / 0.5f - 1.0f, 0, 1));
 		}
 		m_track->DrawHitEffects(hitEffectsRq);

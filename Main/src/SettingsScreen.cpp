@@ -463,6 +463,7 @@ protected:
 		IntSetting(GameConfigKeys::GlobalOffset, "Global offset", -1000, 1000);
 		IntSetting(GameConfigKeys::InputOffset, "Button Input offset", -1000, 1000);
 		IntSetting(GameConfigKeys::LaserOffset, "Laser Input offset", -1000, 1000);
+		ToggleSetting(GameConfigKeys::ArcadeLasers, "Arcade-accurate lasers (cursor, judging, ticks, visuals)");
 
 		LayoutRowDynamic(1);
 		if (nk_button_label(m_nctx, "Calibrate Offsets")) {

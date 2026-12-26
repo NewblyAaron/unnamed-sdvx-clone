@@ -4,6 +4,7 @@
 #include "Input.hpp"
 #include "Game.hpp"
 #include "Replay.hpp"
+#include "ArcadeLaserCursor.hpp"
 
 #define AUTOPLAY_BUTTON_HIT_DURATION (4 / 60.f)
 
@@ -386,6 +387,11 @@ private:
 
 	// Ticks for each BT[4] / FX[2] / Laser[2]
 	Vector<ScoreTick*> m_ticks[8];
+
+	// Arcade laser mode state (gated by GameConfigKeys::ArcadeLasers)
+	bool m_arcadeLasers = false;
+	ArcadeLaserCursor m_arcadeLaserCursors[2];
+	int m_pendingSlamDir[2] = { 0, 0 };
 
 	// Hold objects
 	ObjectState* m_holdObjects[8];

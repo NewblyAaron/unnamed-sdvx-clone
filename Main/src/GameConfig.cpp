@@ -82,6 +82,7 @@ void GameConfig::InitDefaults()
 	Set(GameConfigKeys::GlobalOffset, 0);
 	Set(GameConfigKeys::InputOffset, 0);
 	Set(GameConfigKeys::LaserOffset, 0);
+	Set(GameConfigKeys::ArcadeLasers, false);
 	Set(GameConfigKeys::FPSTarget, 0);
 	Set(GameConfigKeys::GaugeDrainNormal, 180);
 	Set(GameConfigKeys::GaugeDrainHalf, 300);

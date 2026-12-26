@@ -61,7 +61,7 @@ Mesh LaserTrackBuilder::GenerateTrackMesh(class BeatmapPlayback& playback, Laser
 		}// else ------>
 
 		// Generate positions for middle top and bottom
-		float slamLength = playback.ToViewDistance(laser->time, slamDuration) * laserLengthScale;
+		float slamLength = m_GetSlamLength(playback, laser->time);
 		float halfLength = slamLength * 0.5;
 		Rect3D centerMiddle = Rect3D(left, slamLength + halfLength, right, -halfLength);
 
@@ -141,7 +141,7 @@ Mesh LaserTrackBuilder::GenerateTrackMesh(class BeatmapPlayback& playback, Laser
 		if(laser->prev && (laser->prev->flags & LaserObjectState::flag_Instant) != 0)
 		{
 			// Previous slam length
-			prevLength = playback.ToViewDistance(laser->prev->time, slamDuration) * laserLengthScale;
+			prevLength = m_GetSlamLength(playback, laser->prev->time);
 		}
 
 		Vector2 points[2];
@@ -159,7 +159,9 @@ Mesh LaserTrackBuilder::GenerateTrackMesh(class BeatmapPlayback& playback, Laser
 		float uMax = 1.5f;
 
 		float vMin = 0.0f;
-		float vMax = (int)((length * laserLengthScale) / actualLaserHeight);
+		float vMax = m_arcadeLasers
+			? Math::Max(1.0f, (length * laserLengthScale) / actualLaserHeight)
+			: (float)(int)((length * laserLengthScale) / actualLaserHeight);
 
 		Vector<MeshGenerators::SimpleVertex> verts =
 		{
@@ -233,7 +235,7 @@ Mesh LaserTrackBuilder::GenerateTrackExit(class BeatmapPlayback& playback, Laser
 	float prevLength = 0.0f;
 	if((laser->flags & LaserObjectState::flag_Instant) != 0)
 	{
-		prevLength = playback.ToViewDistance(laser->time, slamDuration) * laserLengthScale;
+		prevLength = m_GetSlamLength(playback, laser->time);
 	}
 	else
 	{
@@ -259,8 +261,16 @@ float LaserTrackBuilder::GetLaserLengthScaleAt(MapTime time)
 	return 1.0f;
 }
 
+float LaserTrackBuilder::m_GetSlamLength(class BeatmapPlayback& playback, MapTime time) const
+{
+	if (m_arcadeLasers)
+		return actualLaserWidth * g_gameConfig.GetFloat(GameConfigKeys::SlamThicknessMultiplier);
+	return playback.ToViewDistance(time, slamDuration) * laserLengthScale;
+}
+
 void LaserTrackBuilder::m_RecalculateConstants()
 {
+	m_arcadeLasers = g_gameConfig.GetBool(GameConfigKeys::ArcadeLasers);
 	// Calculate amount to scale laser size to fit the texture border in
 	//assert(laserTextureSize.x == laserTextureSize.y); // Use Square texture
 	const float laserCenterAmount = ((float)laserTextureSize.x - ((float)laserBorderPixels * 2)) / (float)(laserTextureSize.x);

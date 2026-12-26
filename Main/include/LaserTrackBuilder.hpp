@@ -58,12 +58,14 @@ private:
 private:
 	void m_RecalculateConstants();
 	void m_Cleanup(MapTime newTime, Map<LaserObjectState*, Mesh>& arr);
+	float m_GetSlamLength(class BeatmapPlayback& playback, MapTime time) const;
 	class OpenGL* m_gl;
 	class Track* m_track;
 
 	float m_trackWidth;
 	float m_laserWidth;
 	uint32 m_laserIndex;
+	bool m_arcadeLasers = false;
 	Map<LaserObjectState*, Mesh> m_objectCache;
 	Map<LaserObjectState*, Mesh> m_cachedEntries;
 	Map<LaserObjectState*, Mesh> m_cachedExits;

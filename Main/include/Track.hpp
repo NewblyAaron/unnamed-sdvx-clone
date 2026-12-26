@@ -243,4 +243,5 @@ private:
 	float m_trackHide = 0.0f;
 	float m_trackHideSpeed = 0.0f;
 	float m_btOverFxScale = 0.8f;
+	bool m_arcadeLasers = false;
 };
